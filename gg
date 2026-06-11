@@ -52,6 +52,9 @@ local Library = {
     -- Neon glow animation state
     GlowIntensity = 0;
     GlowDirection = 1;
+    
+    -- Window position saving
+    WindowPosition = nil;
 };
 
 local RainbowStep = 0
@@ -195,105 +198,68 @@ end;
 function Library:MakeDraggable(Instance, Cutoff)
     Instance.Active = true
 
-    local DRAG_THRESHOLD = 5
+    local DRAG_THRESHOLD = 3
+    local dragStartPos, frameStartPos
+    local isDragging = false
+    local moveConn, endConn
 
-    -- MOUSE DRAGGING
-    local mouseStartPos, mouseFrameStartPos
-    local mouseMoveConn, mouseUpConn
-    local mouseDragActive = false
-
-    local function startMouseDrag(input)
-        if input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
-
-        local pos = Vector2.new(Mouse.X, Mouse.Y)
-        local objPos = pos - Instance.AbsolutePosition
+    local function startDrag(inputPosition)
+        local objPos = inputPosition - Instance.AbsolutePosition
         if Cutoff and objPos.Y > Cutoff then return end
 
-        mouseStartPos = pos
-        mouseFrameStartPos = Instance.AbsolutePosition
-        mouseDragActive = false
+        dragStartPos = inputPosition
+        frameStartPos = Instance.AbsolutePosition
+        isDragging = false
 
-        mouseMoveConn = InputService.InputChanged:Connect(function(changedInput)
-            if changedInput.UserInputType == Enum.UserInputType.MouseMovement then
-                local newPos = Vector2.new(Mouse.X, Mouse.Y)
-                local delta = newPos - mouseStartPos
-
-                if not mouseDragActive then
+        moveConn = InputService.InputChanged:Connect(function(input)
+            local newPos
+            if input.UserInputType == Enum.UserInputType.MouseMovement then
+                newPos = Vector2.new(Mouse.X, Mouse.Y)
+            elseif input.UserInputType == Enum.UserInputType.Touch then
+                newPos = input.Position
+            end
+            
+            if newPos then
+                local delta = newPos - dragStartPos
+                
+                if not isDragging then
                     if delta.Magnitude < DRAG_THRESHOLD then return end
-                    mouseDragActive = true
+                    isDragging = true
                 end
 
-                local newFramePos = mouseFrameStartPos + delta
-                Instance.Position = UDim2.new(
-                    0, newFramePos.X + (Instance.Size.X.Offset * Instance.AnchorPoint.X),
-                    0, newFramePos.Y + (Instance.Size.Y.Offset * Instance.AnchorPoint.Y)
-                )
+                local newFramePos = frameStartPos + delta
+                local finalX = newFramePos.X + (Instance.Size.X.Offset * Instance.AnchorPoint.X)
+                local finalY = newFramePos.Y + (Instance.Size.Y.Offset * Instance.AnchorPoint.Y)
+                
+                -- Clamp to screen bounds
+                finalX = math.clamp(finalX, 0, workspace.CurrentCamera.ViewportSize.X - Instance.AbsoluteSize.X)
+                finalY = math.clamp(finalY, 0, workspace.CurrentCamera.ViewportSize.Y - Instance.AbsoluteSize.Y)
+                
+                Instance.Position = UDim2.new(0, finalX, 0, finalY)
+                
+                -- Save position for main window
+                if Instance == Library.MainWindow then
+                    Library.WindowPosition = Instance.Position
+                end
             end
         end)
 
-        mouseUpConn = InputService.InputEnded:Connect(function(endedInput)
-            if endedInput.UserInputType == Enum.UserInputType.MouseButton1 then
-                mouseMoveConn:Disconnect()
-                mouseUpConn:Disconnect()
-                mouseDragActive = false
+        endConn = InputService.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or 
+               input.UserInputType == Enum.UserInputType.Touch then
+                if moveConn then moveConn:Disconnect() end
+                if endConn then endConn:Disconnect() end
+                isDragging = false
             end
         end)
     end
 
-    Instance.InputBegan:Connect(function(Input)
-        if Input.UserInputType == Enum.UserInputType.MouseButton1 then
-            startMouseDrag(Input)
-        end
-    end)
-
-    -- TOUCH DRAGGING
-    local activeTouch = nil
-    local touchStartPos, touchFrameStartPos
-    local touchMoveConn, touchEndConn
-    local touchDragActive = false
-
-    local function startTouchDrag(input)
-        if activeTouch then return end
-
-        local touchPos = input.Position
-        local objPos = touchPos - Instance.AbsolutePosition
-        if Cutoff and objPos.Y > Cutoff then return end
-
-        activeTouch = input
-        touchStartPos = touchPos
-        touchFrameStartPos = Instance.AbsolutePosition
-        touchDragActive = false
-
-        touchMoveConn = InputService.TouchMoved:Connect(function(touch, processed)
-            if touch == activeTouch then
-                local delta = touch.Position - touchStartPos
-
-                if not touchDragActive then
-                    if delta.Magnitude < DRAG_THRESHOLD then return end
-                    touchDragActive = true
-                end
-
-                local newFramePos = touchFrameStartPos + delta
-                Instance.Position = UDim2.new(
-                    0, newFramePos.X + (Instance.Size.X.Offset * Instance.AnchorPoint.X),
-                    0, newFramePos.Y + (Instance.Size.Y.Offset * Instance.AnchorPoint.Y)
-                )
-            end
-        end)
-
-        touchEndConn = InputService.TouchEnded:Connect(function(touch, processed)
-            if touch == activeTouch then
-                touchMoveConn:Disconnect()
-                touchEndConn:Disconnect()
-                activeTouch = nil
-                touchDragActive = false
-            end
-        end)
-    end
-
-    Instance.InputBegan:Connect(function(Input)
-        if Input.UserInputType == Enum.UserInputType.Touch then
-            startTouchDrag(Input)
+    -- Mouse dragging
+    Instance.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            startDrag(Vector2.new(Mouse.X, Mouse.Y))
+        elseif input.UserInputType == Enum.UserInputType.Touch then
+            startDrag(input.Position)
         end
     end)
 end;
@@ -2866,70 +2832,6 @@ do
         Parent = Library.NotificationArea;
     });
 
-    local WatermarkOuter = Library:Create('Frame', {
-        BorderColor3 = Color3.new(0, 0, 0);
-        Position = UDim2.new(0, 100, 0, -25);
-        Size = UDim2.new(0, 213, 0, 20);
-        ZIndex = 200;
-        Visible = false;
-        Parent = ScreenGui;
-    });
-
-    local WatermarkInner = Library:Create('Frame', {
-        BackgroundColor3 = Library.MainColor;
-        BorderColor3 = Library.AccentColor;
-        BorderMode = Enum.BorderMode.Inset;
-        Size = UDim2.new(1, 0, 1, 0);
-        ZIndex = 201;
-        Parent = WatermarkOuter;
-    });
-
-    Library:AddToRegistry(WatermarkInner, {
-        BorderColor3 = 'AccentColor';
-    });
-
-    local InnerFrame = Library:Create('Frame', {
-        BackgroundColor3 = Color3.new(1, 1, 1);
-        BorderSizePixel = 0;
-        Position = UDim2.new(0, 1, 0, 1);
-        Size = UDim2.new(1, -2, 1, -2);
-        ZIndex = 202;
-        Parent = WatermarkInner;
-    });
-
-    local Gradient = Library:Create('UIGradient', {
-        Color = ColorSequence.new({
-            ColorSequenceKeypoint.new(0, Library:GetDarkerColor(Library.MainColor)),
-            ColorSequenceKeypoint.new(1, Library.MainColor),
-        });
-        Rotation = -90;
-        Parent = InnerFrame;
-    });
-
-    Library:AddToRegistry(Gradient, {
-        Color = function()
-            return ColorSequence.new({
-                ColorSequenceKeypoint.new(0, Library:GetDarkerColor(Library.MainColor)),
-                ColorSequenceKeypoint.new(1, Library.MainColor),
-            });
-        end
-    });
-
-    local WatermarkLabel = Library:CreateLabel({
-        Position = UDim2.new(0, 5, 0, 0);
-        Size = UDim2.new(1, -4, 1, 0);
-        TextSize = 14;
-        TextXAlignment = Enum.TextXAlignment.Left;
-        ZIndex = 203;
-        Parent = InnerFrame;
-    });
-
-    Library.Watermark = WatermarkOuter;
-    Library.WatermarkText = WatermarkLabel;
-    Library:MakeDraggable(Library.Watermark);
-
-
-
     local KeybindOuter = Library:Create('Frame', {
         AnchorPoint = Vector2.new(0, 0.5);
         BorderColor3 = Color3.new(0, 0, 0);
@@ -2998,18 +2900,6 @@ do
     Library.KeybindFrame = KeybindOuter;
     Library.KeybindContainer = KeybindContainer;
     Library:MakeDraggable(KeybindOuter);
-end;
-
-function Library:SetWatermarkVisibility(Bool)
-    Library.Watermark.Visible = Bool;
-end;
-
-function Library:SetWatermark(Text)
-    local X, Y = Library:GetTextBounds(Text, Library.Font, 14);
-    Library.Watermark.Size = UDim2.new(0, X + 15, 0, (Y * 1.5) + 3);
-    Library:SetWatermarkVisibility(true)
-
-    Library.WatermarkText.Text = Text;
 end;
 
 function Library:Notify(Text, Time)
@@ -3114,7 +3004,7 @@ function Library:CreateWindow(...)
         Config.AutoShow = Arguments[2] or false;
     end
 
-    if type(Config.Title) ~= 'string' then Config.Title = 'No title' end
+    if type(Config.Title) ~= 'string' then Config.Title = 'Private | Silent Aim V1' end
     if type(Config.TabPadding) ~= 'number' then Config.TabPadding = 0 end
     if type(Config.MenuFadeTime) ~= 'number' then Config.MenuFadeTime = 0.25 end
 
@@ -3124,6 +3014,11 @@ function Library:CreateWindow(...)
     if Config.Center then
         Config.AnchorPoint = Vector2.new(0.5, 0.5)
         Config.Position = UDim2.fromScale(0.5, 0.5)
+    end
+
+    -- Use saved position if available
+    if Library.WindowPosition then
+        Config.Position = Library.WindowPosition
     end
 
     local Window = {
@@ -3142,6 +3037,8 @@ function Library:CreateWindow(...)
         Parent = ScreenGui;
     });
 
+    -- Store reference to main window for position saving
+    Library.MainWindow = Outer;
     Library:MakeDraggable(Outer, 25);
 
     local Inner = Library:Create('Frame', {
@@ -3162,7 +3059,7 @@ function Library:CreateWindow(...)
     local WindowLabel = Library:CreateLabel({
         Position = UDim2.new(0, 7, 0, 0);
         Size = UDim2.new(0, 0, 0, 25);
-        Text = Config.Title or '';
+        Text = Config.Title or 'Private | Silent Aim V1';
         TextXAlignment = Enum.TextXAlignment.Left;
         ZIndex = 1;
         Parent = Inner;
