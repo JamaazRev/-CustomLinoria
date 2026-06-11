@@ -29,12 +29,16 @@ local Library = {
 
     HudRegistry = {};
 
+    -- Theme Colors
     FontColor = Color3.fromRGB(255, 255, 255);
-    MainColor = Color3.fromRGB(28, 28, 28);
+    DimTextColor = Color3.fromRGB(180, 180, 180);
+    MainColor = Color3.fromRGB(30, 30, 30);
     BackgroundColor = Color3.fromRGB(20, 20, 20);
-    AccentColor = Color3.fromRGB(0, 85, 255);
+    AccentColor = Color3.fromRGB(255, 105, 180);
+    AccentColorSecondary = Color3.fromRGB(255, 160, 200);
     OutlineColor = Color3.fromRGB(50, 50, 50);
     RiskColor = Color3.fromRGB(255, 50, 50),
+    SliderTrack = Color3.fromRGB(60, 60, 60);
 
     Black = Color3.new(0, 0, 0);
     Font = Enum.Font.Code,
@@ -44,11 +48,16 @@ local Library = {
 
     Signals = {};
     ScreenGui = ScreenGui;
+    
+    -- Neon glow animation state
+    GlowIntensity = 0;
+    GlowDirection = 1;
 };
 
 local RainbowStep = 0
 local Hue = 0
 
+-- Neon glow breathing animation
 table.insert(Library.Signals, RenderStepped:Connect(function(Delta)
     RainbowStep = RainbowStep + Delta
 
@@ -64,6 +73,28 @@ table.insert(Library.Signals, RenderStepped:Connect(function(Delta)
         Library.CurrentRainbowHue = Hue;
         Library.CurrentRainbowColor = Color3.fromHSV(Hue, 0.8, 1);
     end
+    
+    -- Neon glow breathing effect (3 second cycle)
+    local glowSpeed = 2.5
+    Library.GlowIntensity = Library.GlowIntensity + (Delta * glowSpeed * Library.GlowDirection)
+    
+    if Library.GlowIntensity >= 1 then
+        Library.GlowIntensity = 1
+        Library.GlowDirection = -1
+    elseif Library.GlowIntensity <= 0 then
+        Library.GlowIntensity = 0
+        Library.GlowDirection = 1
+    end
+    
+    -- Update glowing borders
+    local minBright = 0.4
+    local maxBright = 1.0
+    local currentBright = minBright + (Library.GlowIntensity * (maxBright - minBright))
+    Library.CurrentGlowColor = Color3.fromRGB(
+        math.floor(255 * currentBright),
+        math.floor(105 * currentBright),
+        math.floor(180 * currentBright)
+    )
 end))
 
 local function GetPlayersString()
@@ -162,57 +193,108 @@ function Library:CreateLabel(Properties, IsHud)
 end;
 
 function Library:MakeDraggable(Instance, Cutoff)
-    Instance.Active = true;
+    Instance.Active = true
+
+    local DRAG_THRESHOLD = 5
+
+    -- MOUSE DRAGGING
+    local mouseStartPos, mouseFrameStartPos
+    local mouseMoveConn, mouseUpConn
+    local mouseDragActive = false
+
+    local function startMouseDrag(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+
+        local pos = Vector2.new(Mouse.X, Mouse.Y)
+        local objPos = pos - Instance.AbsolutePosition
+        if Cutoff and objPos.Y > Cutoff then return end
+
+        mouseStartPos = pos
+        mouseFrameStartPos = Instance.AbsolutePosition
+        mouseDragActive = false
+
+        mouseMoveConn = InputService.InputChanged:Connect(function(changedInput)
+            if changedInput.UserInputType == Enum.UserInputType.MouseMovement then
+                local newPos = Vector2.new(Mouse.X, Mouse.Y)
+                local delta = newPos - mouseStartPos
+
+                if not mouseDragActive then
+                    if delta.Magnitude < DRAG_THRESHOLD then return end
+                    mouseDragActive = true
+                end
+
+                local newFramePos = mouseFrameStartPos + delta
+                Instance.Position = UDim2.new(
+                    0, newFramePos.X + (Instance.Size.X.Offset * Instance.AnchorPoint.X),
+                    0, newFramePos.Y + (Instance.Size.Y.Offset * Instance.AnchorPoint.Y)
+                )
+            end
+        end)
+
+        mouseUpConn = InputService.InputEnded:Connect(function(endedInput)
+            if endedInput.UserInputType == Enum.UserInputType.MouseButton1 then
+                mouseMoveConn:Disconnect()
+                mouseUpConn:Disconnect()
+                mouseDragActive = false
+            end
+        end)
+    end
 
     Instance.InputBegan:Connect(function(Input)
         if Input.UserInputType == Enum.UserInputType.MouseButton1 then
-            local ObjPos = Vector2.new(
-                Mouse.X - Instance.AbsolutePosition.X,
-                Mouse.Y - Instance.AbsolutePosition.Y
-            );
+            startMouseDrag(Input)
+        end
+    end)
 
-            if ObjPos.Y > (Cutoff or 40) then
-                return;
-            end;
+    -- TOUCH DRAGGING
+    local activeTouch = nil
+    local touchStartPos, touchFrameStartPos
+    local touchMoveConn, touchEndConn
+    local touchDragActive = false
 
-            while InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) do
+    local function startTouchDrag(input)
+        if activeTouch then return end
+
+        local touchPos = input.Position
+        local objPos = touchPos - Instance.AbsolutePosition
+        if Cutoff and objPos.Y > Cutoff then return end
+
+        activeTouch = input
+        touchStartPos = touchPos
+        touchFrameStartPos = Instance.AbsolutePosition
+        touchDragActive = false
+
+        touchMoveConn = InputService.TouchMoved:Connect(function(touch, processed)
+            if touch == activeTouch then
+                local delta = touch.Position - touchStartPos
+
+                if not touchDragActive then
+                    if delta.Magnitude < DRAG_THRESHOLD then return end
+                    touchDragActive = true
+                end
+
+                local newFramePos = touchFrameStartPos + delta
                 Instance.Position = UDim2.new(
-                    0,
-                    Mouse.X - ObjPos.X + (Instance.Size.X.Offset * Instance.AnchorPoint.X),
-                    0,
-                    Mouse.Y - ObjPos.Y + (Instance.Size.Y.Offset * Instance.AnchorPoint.Y)
-                );
-
-                RenderStepped:Wait();
-            end;
-        elseif Input.UserInputType == Enum.UserInputType.Touch then
-            local touchPos = Input.Position
-            local objPos = Vector2.new(
-                touchPos.X - Instance.AbsolutePosition.X,
-                touchPos.Y - Instance.AbsolutePosition.Y
-            )
-
-            if objPos.Y > (Cutoff or 40) then
-                return;
+                    0, newFramePos.X + (Instance.Size.X.Offset * Instance.AnchorPoint.X),
+                    0, newFramePos.Y + (Instance.Size.Y.Offset * Instance.AnchorPoint.Y)
+                )
             end
+        end)
 
-            local inputChanged, inputEnded
-            inputChanged = InputService.InputChanged:Connect(function(changedInput)
-                if changedInput.UserInputType == Enum.UserInputType.Touch then
-                    local newPos = changedInput.Position
-                    Instance.Position = UDim2.new(
-                        0, newPos.X - objPos.X + (Instance.Size.X.Offset * Instance.AnchorPoint.X),
-                        0, newPos.Y - objPos.Y + (Instance.Size.Y.Offset * Instance.AnchorPoint.Y)
-                    )
-                end
-            end)
-            inputEnded = InputService.InputEnded:Connect(function(endedInput)
-                if endedInput.UserInputType == Enum.UserInputType.Touch then
-                    inputChanged:Disconnect()
-                    inputEnded:Disconnect()
-                end
-            end)
-        end;
+        touchEndConn = InputService.TouchEnded:Connect(function(touch, processed)
+            if touch == activeTouch then
+                touchMoveConn:Disconnect()
+                touchEndConn:Disconnect()
+                activeTouch = nil
+                touchDragActive = false
+            end
+        end)
+    end
+
+    Instance.InputBegan:Connect(function(Input)
+        if Input.UserInputType == Enum.UserInputType.Touch then
+            startTouchDrag(Input)
+        end
     end)
 end;
 
@@ -2065,7 +2147,7 @@ do
         });
 
         local SliderInner = Library:Create('Frame', {
-            BackgroundColor3 = Library.MainColor;
+            BackgroundColor3 = Library.SliderTrack;
             BorderColor3 = Library.OutlineColor;
             BorderMode = Enum.BorderMode.Inset;
             Size = UDim2.new(1, 0, 1, 0);
@@ -2074,7 +2156,7 @@ do
         });
 
         Library:AddToRegistry(SliderInner, {
-            BackgroundColor3 = 'MainColor';
+            BackgroundColor3 = 'SliderTrack';
             BorderColor3 = 'OutlineColor';
         });
 
@@ -3034,7 +3116,7 @@ function Library:CreateWindow(...)
 
     if type(Config.Title) ~= 'string' then Config.Title = 'No title' end
     if type(Config.TabPadding) ~= 'number' then Config.TabPadding = 0 end
-    if type(Config.MenuFadeTime) ~= 'number' then Config.MenuFadeTime = 0.2 end
+    if type(Config.MenuFadeTime) ~= 'number' then Config.MenuFadeTime = 0.25 end
 
     if typeof(Config.Position) ~= 'UDim2' then Config.Position = UDim2.fromOffset(175, 50) end
     if typeof(Config.Size) ~= 'UDim2' then Config.Size = UDim2.fromOffset(550, 600) end
@@ -3054,6 +3136,7 @@ function Library:CreateWindow(...)
         BorderSizePixel = 0;
         Position = Config.Position,
         Size = Config.Size,
+        BackgroundTransparency = 1,
         Visible = false;
         ZIndex = 1;
         Parent = ScreenGui;
@@ -3580,6 +3663,33 @@ function Library:CreateWindow(...)
         return Tab;
     end;
 
+    -- Create Toggle Menu Button
+    local ToggleButton = Library:Create('TextButton', {
+        BackgroundColor3 = Library.MainColor;
+        BorderColor3 = Library.AccentColor;
+        BorderMode = Enum.BorderMode.Inset;
+        Position = UDim2.new(0, 10, 0, 10);
+        Size = UDim2.new(0, 120, 0, 30);
+        Text = 'Toggle Menu';
+        TextColor3 = Library.FontColor;
+        Font = Library.Font;
+        TextSize = 14;
+        ZIndex = 200;
+        Visible = true;
+        Parent = ScreenGui;
+    });
+
+    Library:ApplyTextStroke(ToggleButton);
+
+    local ToggleButtonGlow = Library:Create('UIGradient', {
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Library.AccentColorSecondary),
+            ColorSequenceKeypoint.new(1, Library.AccentColor),
+        });
+        Rotation = 90;
+        Parent = ToggleButton;
+    });
+
     local ModalElement = Library:Create('TextButton', {
         BackgroundTransparency = 1;
         Size = UDim2.new(0, 0, 0, 0);
@@ -3645,6 +3755,8 @@ function Library:CreateWindow(...)
             end);
         end;
 
+        -- Fade entire UI as one group
+        local tweens = {}
         for _, Desc in next, Outer:GetDescendants() do
             local Properties = {};
 
@@ -3675,23 +3787,33 @@ function Library:CreateWindow(...)
                     continue;
                 end;
 
-                TweenService:Create(Desc, TweenInfo.new(FadeTime, Enum.EasingStyle.Linear), { [Prop] = Toggled and Cache[Prop] or 1 }):Play();
+                local tween = TweenService:Create(Desc, TweenInfo.new(FadeTime, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { [Prop] = Toggled and Cache[Prop] or 1 })
+                tween:Play()
+                table.insert(tweens, tween)
             end;
         end;
 
-        task.wait(FadeTime);
-
-        Outer.Visible = Toggled;
-
-        Fading = false;
+        task.spawn(function()
+            for _, tween in ipairs(tweens) do
+                tween.Completed:Wait()
+            end
+            Outer.Visible = Toggled;
+            Fading = false;
+        end)
     end
 
+    -- Toggle button click handler
+    ToggleButton.MouseButton1Click:Connect(function()
+        Library:Toggle()
+    end)
+
+    -- Keybind toggle (RightShift or Insert)
     Library:GiveSignal(InputService.InputBegan:Connect(function(Input, Processed)
         if type(Library.ToggleKeybind) == 'table' and Library.ToggleKeybind.Type == 'KeyPicker' then
             if Input.UserInputType == Enum.UserInputType.Keyboard and Input.KeyCode.Name == Library.ToggleKeybind.Value then
                 task.spawn(Library.Toggle)
             end
-        elseif Input.KeyCode == Enum.KeyCode.RightControl or (Input.KeyCode == Enum.KeyCode.RightShift and (not Processed)) then
+        elseif Input.KeyCode == Enum.KeyCode.RightShift or Input.KeyCode == Enum.KeyCode.Insert then
             task.spawn(Library.Toggle)
         end
     end))
